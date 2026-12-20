@@ -1,0 +1,154 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Device Panel</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 1100px; margin: 24px auto; padding: 0 16px; color: #111; }
+  input, button { padding: 8px 12px; font-size: 14px; }
+  button { background: #ff6b00; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .card { border: 1px solid #eee; border-radius: 8px; padding: 16px; margin-bottom: 12px; cursor: pointer; }
+  .card:hover { background: #fafafa; }
+  .muted { color: #888; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .hidden { display: none; }
+  .big { font-size: 18px; font-weight: 600; }
+  .kv { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; margin: 12px 0; }
+  .kv div:nth-child(odd) { color: #666; }
+</style>
+</head>
+<body>
+
+<div id="gate">
+  <h1>Device Panel</h1>
+  <div class="card" style="cursor:default">
+    <p>Enter owner code to continue</p>
+    <div class="row">
+      <input id="code" type="password" placeholder="Owner code">
+      <button id="unlockBtn">Unlock</button>
+    </div>
+    <p id="gateErr" class="muted"></p>
+  </div>
+</div>
+
+<div id="list" class="hidden">
+  <div class="row" style="justify-content:space-between">
+    <h1>Devices</h1>
+    <button id="refreshBtn">Refresh</button>
+  </div>
+  <div id="devices"></div>
+</div>
+
+<div id="detail" class="hidden">
+  <button id="backBtn">← Back</button>
+  <h1 id="detailTitle">Device</h1>
+  <div class="card" style="cursor:default">
+    <div id="detailBody"></div>
+    <div class="row" style="margin-top:16px">
+      <button id="lockBtn">Lock screen (black)</button>
+      <button id="deleteBtn" style="background:#d00">Delete</button>
+    </div>
+    <p id="detailStatus" class="muted"></p>
+  </div>
+</div>
+
+<script>
+let code = sessionStorage.getItem('adminCode') || '';
+
+async function api(path, opts = {}) {
+  opts.headers = Object.assign(
+    { 'x-admin-code': code, 'Content-Type': 'application/json' },
+    opts.headers || {}
+  );
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+if (code) tryUnlock();
+
+document.getElementById('unlockBtn').onclick = () => {
+  code = document.getElementById('code').value.trim();
+  tryUnlock();
+};
+
+async function tryUnlock() {
+  const err = document.getElementById('gateErr');
+  err.textContent = '';
+  try {
+    await api('/api/admin/devices');
+    sessionStorage.setItem('adminCode', code);
+    document.getElementById('gate').classList.add('hidden');
+    document.getElementById('list').classList.remove('hidden');
+    loadDevices();
+  } catch (e) {
+    err.textContent = 'Wrong code';
+    code = '';
+    sessionStorage.removeItem('adminCode');
+  }
+}
+
+async function loadDevices() {
+  try {
+    const devices = await api('/api/admin/devices');
+    const el = document.getElementById('devices');
+    if (!devices.length) {
+      el.innerHTML = '<p class="muted">No devices yet. Install the app on a phone and tap Connect.</p>';
+      return;
+    }
+    el.innerHTML = devices.map(d => `
+      <div class="card" onclick="openDevice('${d.deviceId}')">
+        <div class="big">${d.model || 'Unknown'} — ${d.phoneNumber || 'no number'}</div>
+        <div class="muted">${d.deviceId}</div>
+        <div class="muted">Battery ${d.battery}% · SIMs ${d.simCount} · ${d.ipLocal || '?'} · seen ${new Date(d.lastSeen).toLocaleString()}</div>
+      </div>
+    `).join('');
+  } catch (e) { alert(e.message); }
+}
+
+document.getElementById('refreshBtn').onclick = loadDevices;
+
+window.openDevice = async (deviceId) => {
+  try {
+    const d = await api('/api/admin/device/' + deviceId);
+    document.getElementById('list').classList.add('hidden');
+    document.getElementById('detail').classList.remove('hidden');
+    document.getElementById('detailTitle').textContent = d.model || 'Device';
+    document.getElementById('detailStatus').textContent = '';
+    document.getElementById('detailBody').innerHTML = `
+      <div class="kv">
+        <div>ID</div><div>${d.deviceId}</div>
+        <div>Number</div><div>${d.phoneNumber || '—'}</div>
+        <div>Model</div><div>${d.model || '—'}</div>
+        <div>Android</div><div>${d.androidVersion || '—'}</div>
+        <div>SIMs</div><div>${d.simCount}</div>
+        <div>Battery</div><div>${d.battery}% ${d.charging ? '(charging)' : ''}</div>
+        <div>Local IP</div><div>${d.ipLocal || '—'}</div>
+        <div>Public IP</div><div>${d.ipPublic || '—'}</div>
+        <div>Last seen</div><div>${new Date(d.lastSeen).toLocaleString()}</div>
+      </div>
+    `;
+    document.getElementById('lockBtn').onclick = async () => {
+      await api('/api/admin/lock/' + deviceId, { method: 'POST' });
+      document.getElementById('detailStatus').textContent =
+        'Lock command queued. Device will lock within ~15s on next poll.';
+    };
+    document.getElementById('deleteBtn').onclick = async () => {
+      if (!confirm('Delete this device?')) return;
+      await api('/api/admin/device/' + deviceId, { method: 'DELETE' });
+      back();
+    };
+  } catch (e) { alert(e.message); }
+};
+
+document.getElementById('backBtn').onclick = back;
+function back() {
+  document.getElementById('detail').classList.add('hidden');
+  document.getElementById('list').classList.remove('hidden');
+  loadDevices();
+}
+</script>
+</body>
+</html>

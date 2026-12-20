@@ -1,0 +1,8 @@
+backend/node_modules/
+backend/data.json
+backend/server.log
+*.apk
+*.keystore
+android/build/
+android/app/build/
+android/.gradle/
